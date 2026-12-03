@@ -1,6 +1,8 @@
 
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import CourierRow from '../components/CourierRow'
+import Orders from '../components/Orders'
 import {
   Tabs,
   Tab,
@@ -16,11 +18,15 @@ import {
   TableBody,
   TableRow,
   TableCell,
-  IconButton,
+  TableContainer,
   Alert,
+  Paper,
+  Typography,
+  Stack,
+  CircularProgress,
 } from '@mui/material'
 
-import { Users, ShoppingBag, Plus, Pencil, Trash2 } from 'lucide-react'
+import { Users, ShoppingBag, Plus } from 'lucide-react'
 
 import {
   getCouriers,
@@ -29,8 +35,6 @@ import {
   deleteCourier,
 } from '../api/courierService'
 
-import LoadingState from '../components/LoadingState'
-import Orders from '../components/Orders'
 
 const emptyCourier = {
   fullname: '',
@@ -40,16 +44,19 @@ const emptyCourier = {
 }
 
 function Dashboard() {
+  const { t } = useTranslation()
+
   const [activeTab, setActiveTab] = useState('couriers')
   const [couriers, setCouriers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [openDialog, setOpenDialog] = useState(false)
+  const [openDeleteDialog, setOpenDeleteDialog] = useState(false)
   const [editingCourier, setEditingCourier] = useState(null)
+  const [deletingCourier, setDeletingCourier] = useState(null)
   const [form, setForm] = useState(emptyCourier)
   const [saving, setSaving] = useState(false)
-
-  const { t } = useTranslation()
+  const [fieldErrors, setFieldErrors] = useState({})
 
   const loadCouriers = async () => {
     try {
@@ -62,7 +69,9 @@ function Dashboard() {
         Array.isArray(data) ? data : data.data || []
       )
     } catch (err) {
-      setError(err.response?.data?.message || t('networkError'))
+      setError(
+        err.response?.data?.message || t('networkError')
+      )
     } finally {
       setLoading(false)
     }
@@ -75,6 +84,8 @@ function Dashboard() {
   const openAddDialog = () => {
     setEditingCourier(null)
     setForm(emptyCourier)
+    setFieldErrors({})
+    setError('')
     setOpenDialog(true)
   }
 
@@ -88,6 +99,8 @@ function Dashboard() {
       vehicle: courier.vehicle || '',
     })
 
+    setFieldErrors({})
+    setError('')
     setOpenDialog(true)
   }
 
@@ -95,75 +108,126 @@ function Dashboard() {
     setOpenDialog(false)
     setEditingCourier(null)
     setForm(emptyCourier)
+    setFieldErrors({})
   }
 
   const handleChange = (event) => {
+    const { name, value } = event.target
+
     setForm({
       ...form,
-      [event.target.name]: event.target.value,
+      [name]: value,
+    })
+
+    setFieldErrors({
+      ...fieldErrors,
+      [name]: '',
     })
   }
 
-  const handleSubmit = async () => {
-    if (
-      !form.fullname.trim() ||
-      !form.email.trim() ||
-      !form.phone.trim() ||
-      !form.vehicle.trim()
-    ) {
-      setError(t('required'))
-      return
+  const validateForm = () => {
+    const errors = {}
+
+    if (!form.fullname.trim()) {
+      errors.fullname = t('required')
     }
+
+    if (!form.email.trim()) {
+      errors.email = t('required')
+    }
+
+    if (!form.phone.trim()) {
+      errors.phone = t('required')
+    }
+
+    if (!form.vehicle.trim()) {
+      errors.vehicle = t('required')
+    }
+
+    setFieldErrors(errors)
+
+    return Object.keys(errors).length === 0
+  }
+
+  const handleSubmit = async () => {
+    if (!validateForm()) return
 
     try {
       setSaving(true)
       setError('')
 
+      const courierData = {
+        fullname: form.fullname.trim(),
+        email: form.email.trim(),
+        phone: form.phone.trim(),
+        vehicle: form.vehicle.trim(),
+      }
+
       if (editingCourier) {
-        await updateCourier(editingCourier._id, form)
+        await updateCourier(editingCourier._id, courierData)
       } else {
-        await createCourier(form)
+        await createCourier(courierData)
       }
 
       closeDialog()
       await loadCouriers()
     } catch (err) {
-      setError(err.response?.data?.message || t('serverError'))
+      setError(
+        err.response?.data?.message || t('serverError')
+      )
     } finally {
       setSaving(false)
     }
   }
 
-  const handleDelete = async (id) => {
-    const confirmed = window.confirm(t('confirmDelete'))
+  const openCourierDeleteDialog = (id) => {
+    setDeletingCourier(id)
+    setOpenDeleteDialog(true)
+  }
 
-    if (!confirmed) return
+  const closeDeleteDialog = () => {
+    setOpenDeleteDialog(false)
+    setDeletingCourier(null)
+  }
+
+  const handleDelete = async () => {
+    if (!deletingCourier) return
 
     try {
       setError('')
-      await deleteCourier(id)
+      setSaving(true)
+
+      await deleteCourier(deletingCourier)
+
+      closeDeleteDialog()
       await loadCouriers()
     } catch (err) {
-      setError(err.response?.data?.message || t('serverError'))
+      setError(
+        err.response?.data?.message || t('serverError')
+      )
+    } finally {
+      setSaving(false)
     }
   }
 
   return (
-    <div className="mt-8">
-      <div className="mb-6">
-        <h2 className="text-2xl font-bold text-white">
+    <Box sx={{ mt: 4 }}>
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h4" fontWeight={700} color="white">
           {t('dashboard')}
-        </h2>
+        </Typography>
 
-        <p className="mt-2 text-sm text-slate-400">
-  {t('manageDelivery')}
-</p>
-      </div>
+        <Typography variant="body2" color="grey.400" sx={{ mt: 1 }}>
+          {t('manageDelivery')}
+        </Typography>
+      </Box>
 
       <Box sx={{ borderBottom: 1, borderColor: '#334155' }}>
         <Tabs
           value={activeTab}
           onChange={(event, value) => setActiveTab(value)}
+          variant="scrollable"
+          scrollButtons="auto"
           sx={{
             '& .MuiTab-root': {
               color: '#94a3b8',
@@ -195,11 +259,27 @@ function Dashboard() {
       </Box>
 
       {activeTab === 'couriers' && (
-        <div className="mt-6 rounded-xl border border-slate-800 bg-[#111827] p-6">
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-            <h3 className="text-lg font-semibold text-white">
+        <Paper
+          elevation={0}
+          sx={{
+            mt: 3,
+            p: { xs: 2, sm: 3 },
+            backgroundColor: '#111827',
+            border: '1px solid #263449',
+            borderRadius: 3,
+            color: 'white',
+          }}
+        >
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+            spacing={2}
+            sx={{ mb: 3 }}
+          >
+            <Typography variant="h6" fontWeight={700}>
               {t('couriers')}
-            </h3>
+            </Typography>
 
             <Button
               variant="contained"
@@ -209,7 +289,7 @@ function Dashboard() {
             >
               {t('addCourier')}
             </Button>
-          </div>
+          </Stack>
 
           {error && (
             <Alert severity="error" sx={{ mb: 3 }}>
@@ -218,17 +298,15 @@ function Dashboard() {
           )}
 
           {loading ? (
-            <LoadingState
-              loading={true}
-              error=""
-              empty={false}
-            />
+            <Stack alignItems="center" py={5}>
+              <CircularProgress />
+            </Stack>
           ) : couriers.length === 0 ? (
-            <p className="py-8 text-center text-slate-400">
+            <Typography color="grey.400" textAlign="center" py={5}>
               {t('noData')}
-            </p>
+            </Typography>
           ) : (
-            <div className="overflow-x-auto">
+            <TableContainer>
               <Table>
                 <TableHead>
                   <TableRow>
@@ -255,45 +333,19 @@ function Dashboard() {
 
                 <TableBody>
                   {couriers.map((courier) => (
-                    <TableRow key={courier._id}>
-                      <TableCell sx={{ color: '#f8fafc', borderColor: '#263449' }}>
-                        {courier.fullname}
-                      </TableCell>
-
-                      <TableCell sx={{ color: '#cbd5e1', borderColor: '#263449' }}>
-                        {courier.email}
-                      </TableCell>
-
-                      <TableCell sx={{ color: '#cbd5e1', borderColor: '#263449' }}>
-                        {courier.phone}
-                      </TableCell>
-
-                      <TableCell sx={{ color: '#cbd5e1', borderColor: '#263449' }}>
-                        {courier.vehicle}
-                      </TableCell>
-
-                      <TableCell sx={{ borderColor: '#263449' }}>
-                        <IconButton
-                          onClick={() => openEditDialog(courier)}
-                          sx={{ color: '#60a5fa' }}
-                        >
-                          <Pencil size={18} />
-                        </IconButton>
-
-                        <IconButton
-                          onClick={() => handleDelete(courier._id)}
-                          sx={{ color: '#f87171' }}
-                        >
-                          <Trash2 size={18} />
-                        </IconButton>
-                      </TableCell>
-                    </TableRow>
+                    <CourierRow
+                      key={courier._id}
+                      courier={courier}
+                      onEdit={openEditDialog}
+                      onDelete={openCourierDeleteDialog}
+                      t={t}
+                    />
                   ))}
                 </TableBody>
               </Table>
-            </div>
+            </TableContainer>
           )}
-        </div>
+        </Paper>
       )}
 
       {activeTab === 'orders' && <Orders />}
@@ -316,12 +368,14 @@ function Dashboard() {
         </DialogTitle>
 
         <DialogContent>
-          <div className="flex flex-col gap-4 pt-3">
+          <Stack spacing={3} sx={{ pt: 2 }}>
             <TextField
               name="fullname"
               label={t('fullname')}
               value={form.fullname}
               onChange={handleChange}
+              error={Boolean(fieldErrors.fullname)}
+              helperText={fieldErrors.fullname}
               fullWidth
               required
             />
@@ -332,6 +386,8 @@ function Dashboard() {
               type="email"
               value={form.email}
               onChange={handleChange}
+              error={Boolean(fieldErrors.email)}
+              helperText={fieldErrors.email}
               fullWidth
               required
             />
@@ -341,6 +397,8 @@ function Dashboard() {
               label={t('phone')}
               value={form.phone}
               onChange={handleChange}
+              error={Boolean(fieldErrors.phone)}
+              helperText={fieldErrors.phone}
               fullWidth
               required
             />
@@ -350,10 +408,12 @@ function Dashboard() {
               label={t('vehicle')}
               value={form.vehicle}
               onChange={handleChange}
+              error={Boolean(fieldErrors.vehicle)}
+              helperText={fieldErrors.vehicle}
               fullWidth
               required
             />
-          </div>
+          </Stack>
         </DialogContent>
 
         <DialogActions sx={{ p: 3 }}>
@@ -370,7 +430,42 @@ function Dashboard() {
           </Button>
         </DialogActions>
       </Dialog>
-    </div>
+
+      <Dialog
+        open={openDeleteDialog}
+        onClose={closeDeleteDialog}
+        PaperProps={{
+          sx: {
+            backgroundColor: '#111827',
+            color: 'white',
+            border: '1px solid #263449',
+          },
+        }}
+      >
+        <DialogTitle>{t('confirmDelete')}</DialogTitle>
+
+        <DialogContent>
+          <Typography color="grey.300">
+            {t('confirmDelete')}
+          </Typography>
+        </DialogContent>
+
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={closeDeleteDialog} color="inherit">
+            {t('cancel')}
+          </Button>
+
+          <Button
+            onClick={handleDelete}
+            color="error"
+            variant="contained"
+            disabled={saving}
+          >
+            {t('delete')}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   )
 }
 

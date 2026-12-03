@@ -2,6 +2,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  Box,
+  Paper,
+  Stack,
+  Typography,
   Button,
   Dialog,
   DialogTitle,
@@ -13,7 +17,7 @@ import {
   TableBody,
   TableRow,
   TableCell,
-  IconButton,
+  TableContainer,
   Alert,
   MenuItem,
   Select,
@@ -21,9 +25,13 @@ import {
   InputLabel,
   Switch,
   FormControlLabel,
+  InputAdornment,
+  CircularProgress,
 } from '@mui/material'
 
-import { Plus, Pencil, Trash2, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
+
+import OrderRow from './OrderRow'
 
 import {
   getOrders,
@@ -56,6 +64,11 @@ function Orders() {
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+
+  const [deleteDialog, setDeleteDialog] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [formErrors, setFormErrors] = useState({})
 
   const statuses = [
     { value: 'pending', label: t('pending') },
@@ -98,18 +111,24 @@ function Orders() {
     loadData()
   }, [])
 
-  const getCourierName = (courier) => {
-    if (!courier) return ''
+  const getCourier = (courier) => {
+    if (!courier) return null
 
     if (typeof courier === 'object') {
-      return courier.fullname || ''
+      return courier
     }
 
-    const found = couriers.find(
+    return couriers.find(
       (item) => item._id === courier
-    )
+    ) || null
+  }
 
-    return found?.fullname || ''
+  const getCourierName = (courier) => {
+    return getCourier(courier)?.fullname || ''
+  }
+
+  const getCourierPhone = (courier) => {
+    return getCourier(courier)?.phone || ''
   }
 
   const filteredOrders = orders.filter((order) => {
@@ -124,10 +143,14 @@ function Orders() {
     const courierName =
       getCourierName(order.courier).toLowerCase()
 
+    const courierPhone =
+      getCourierPhone(order.courier).toLowerCase()
+
     const matchesSearch =
       customerName.includes(searchValue) ||
       address.includes(searchValue) ||
-      courierName.includes(searchValue)
+      courierName.includes(searchValue) ||
+      courierPhone.includes(searchValue)
 
     const matchesStatus =
       statusFilter === 'all' ||
@@ -139,6 +162,7 @@ function Orders() {
   const openAddDialog = () => {
     setEditingOrder(null)
     setForm(emptyOrder)
+    setFormErrors({})
     setError('')
     setOpenDialog(true)
   }
@@ -158,6 +182,7 @@ function Orders() {
         '',
     })
 
+    setFormErrors({})
     setError('')
     setOpenDialog(true)
   }
@@ -166,6 +191,7 @@ function Orders() {
     setOpenDialog(false)
     setEditingOrder(null)
     setForm(emptyOrder)
+    setFormErrors({})
   }
 
   const handleChange = (event) => {
@@ -175,25 +201,40 @@ function Orders() {
       ...form,
       [name]: value,
     })
+
+    setFormErrors({
+      ...formErrors,
+      [name]: '',
+    })
   }
 
-  const handleSubmit = async () => {
-    if (
-      !form.customerName.trim() ||
-      !form.address.trim() ||
-      !form.price
-    ) {
-      setError(t('fillRequired'))
-      return
+  const validateForm = () => {
+    const errors = {}
+
+    if (!form.customerName.trim()) {
+      errors.customerName = t('fillRequired')
     }
 
-    if (
+    if (!form.address.trim()) {
+      errors.address = t('fillRequired')
+    }
+
+    if (!form.price) {
+      errors.price = t('fillRequired')
+    } else if (
       !Number.isFinite(Number(form.price)) ||
       Number(form.price) <= 0
     ) {
-      setError(t('invalidPrice'))
-      return
+      errors.price = t('invalidPrice')
     }
+
+    setFormErrors(errors)
+
+    return Object.keys(errors).length === 0
+  }
+
+  const handleSubmit = async () => {
+    if (!validateForm()) return
 
     try {
       setSaving(true)
@@ -228,227 +269,207 @@ function Orders() {
     }
   }
 
-  const handleDelete = async (id) => {
-    const confirmed = window.confirm(
-      t('orderDeleteConfirm')
-    )
+  const openDeleteDialog = (id) => {
+    setDeletingId(id)
+    setDeleteDialog(true)
+  }
 
-    if (!confirmed) return
+  const closeDeleteDialog = () => {
+    setDeleteDialog(false)
+    setDeletingId(null)
+  }
+
+  const handleDelete = async () => {
+    if (!deletingId) return
 
     try {
+      setDeleting(true)
       setError('')
-      await deleteOrder(id)
+
+      await deleteOrder(deletingId)
+
+      closeDeleteDialog()
       await loadData()
     } catch (err) {
       setError(
         err.response?.data?.message || t('orderDeleteError')
       )
+    } finally {
+      setDeleting(false)
     }
   }
 
+  const getStatusColor = (status) => {
+    const colors = {
+      pending: 'warning',
+      on_the_way: 'info',
+      delivered: 'success',
+      cancelled: 'error',
+    }
+
+    return colors[status] || 'default'
+  }
+
   return (
-    <div className="mt-6 rounded-xl border border-slate-800 bg-[#111827] p-6">
-
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h3 className="text-lg font-semibold text-white">
-          {t('orders')}
-        </h3>
-
-        <Button
-          variant="contained"
-          startIcon={<Plus size={18} />}
-          onClick={openAddDialog}
-          sx={{ textTransform: 'none' }}
+    <Box sx={{ mt: 3 }}>
+      <Paper
+        elevation={0}
+        sx={{
+          p: { xs: 2, sm: 3 },
+          backgroundColor: '#111827',
+          border: '1px solid #263449',
+          borderRadius: 3,
+          color: 'white',
+        }}
+      >
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          spacing={2}
+          sx={{ mb: 3 }}
         >
-          {t('addOrder')}
-        </Button>
-      </div>
+          <Typography variant="h6" fontWeight={700}>
+            {t('orders')}
+          </Typography>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 3 }}>
-          {error}
-        </Alert>
-      )}
-
-      <div className="mb-5 flex flex-wrap gap-3">
-
-        <TextField
-          size="small"
-          placeholder={t('customerSearch')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          InputProps={{
-            startAdornment: (
-              <Search size={18} className="mr-2" />
-            ),
-          }}
-          sx={{
-            minWidth: 240,
-            input: { color: '#fff' },
-          }}
-        />
-
-        <FormControl size="small" sx={{ minWidth: 170 }}>
-          <InputLabel>{t('status')}</InputLabel>
-
-          <Select
-            value={statusFilter}
-            label={t('status')}
-            onChange={(event) =>
-              setStatusFilter(event.target.value)
-            }
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={openAddDialog}
+            sx={{ textTransform: 'none' }}
           >
-            <MenuItem value="all">
-              {t('allStatuses')}
-            </MenuItem>
+            {t('addOrder')}
+          </Button>
+        </Stack>
 
-            {statuses.map((status) => (
-              <MenuItem
-                key={status.value}
-                value={status.value}
-              >
-                {status.label}
+        {error && (
+          <Alert severity="error" sx={{ mb: 3 }}>
+            {error}
+          </Alert>
+        )}
+
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={2}
+          sx={{ mb: 3 }}
+        >
+          <TextField
+            size="small"
+            fullWidth
+            placeholder={t('customerSearch')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Search size={18} color="#94a3b8" />
+                </InputAdornment>
+              ),
+            }}
+            sx={{
+              maxWidth: { sm: 400 },
+              '& .MuiInputBase-root': {
+                color: 'white',
+              },
+            }}
+          />
+
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <InputLabel>{t('status')}</InputLabel>
+
+            <Select
+              value={statusFilter}
+              label={t('status')}
+              onChange={(event) =>
+                setStatusFilter(event.target.value)
+              }
+            >
+              <MenuItem value="all">
+                {t('allStatuses')}
               </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
 
-      </div>
-
-      {loading ? (
-        <div className="py-10 text-center text-slate-400">
-          {t('loading')}
-        </div>
-      ) : filteredOrders.length === 0 ? (
-        <div className="py-10 text-center text-slate-400">
-          {orders.length === 0
-            ? t('noOrders')
-            : t('noSearchResults')}
-        </div>
-      ) : (
-
-        <div className="overflow-x-auto">
-          <Table>
-
-            <TableHead>
-              <TableRow>
-                {[
-                  t('customer'),
-                  t('address'),
-                  t('price'),
-                  t('status'),
-                  t('payment'),
-                  t('courier'),
-                  t('actions'),
-                ].map((heading) => (
-                  <TableCell
-                    key={heading}
-                    sx={{
-                      color: '#94a3b8',
-                      fontWeight: 700,
-                      borderColor: '#263449',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {heading}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-
-            <TableBody>
-              {filteredOrders.map((order) => (
-                <TableRow key={order._id}>
-
-                  <TableCell
-                    sx={{
-                      color: '#fff',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {order.customerName}
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      color: '#cbd5e1',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {order.address}
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      color: '#cbd5e1',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {Number(order.price).toLocaleString()} so‘m
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      color: '#cbd5e1',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {statuses.find(
-                      (item) => item.value === order.status
-                    )?.label || order.status}
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      color: order.isPaid
-                        ? '#4ade80'
-                        : '#fbbf24',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {order.isPaid
-                      ? t('paid')
-                      : t('unpaid')}
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      color: '#cbd5e1',
-                      borderColor: '#263449',
-                    }}
-                  >
-                    {getCourierName(order.courier) ||
-                      t('unassigned')}
-                  </TableCell>
-
-                  <TableCell
-                    sx={{
-                      borderColor: '#263449',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <IconButton
-                      onClick={() => openEditDialog(order)}
-                      sx={{ color: '#60a5fa' }}
-                    >
-                      <Pencil size={18} />
-                    </IconButton>
-
-                    <IconButton
-                      onClick={() => handleDelete(order._id)}
-                      sx={{ color: '#f87171' }}
-                    >
-                      <Trash2 size={18} />
-                    </IconButton>
-                  </TableCell>
-
-                </TableRow>
+              {statuses.map((status) => (
+                <MenuItem
+                  key={status.value}
+                  value={status.value}
+                >
+                  {status.label}
+                </MenuItem>
               ))}
-            </TableBody>
+            </Select>
+          </FormControl>
+        </Stack>
 
-          </Table>
-        </div>
-      )}
+        {loading ? (
+          <Stack alignItems="center" py={5}>
+            <CircularProgress />
+          </Stack>
+        ) : filteredOrders.length === 0 ? (
+          <Typography
+            color="grey.400"
+            textAlign="center"
+            py={5}
+          >
+            {orders.length === 0
+              ? t('noOrders')
+              : t('noSearchResults')}
+          </Typography>
+        ) : (
+          <TableContainer>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  {[
+                    t('customer'),
+                    t('address'),
+                    t('price'),
+                    t('status'),
+                    t('payment'),
+                    t('courier'),
+                    t('actions'),
+                  ].map((heading) => (
+                    <TableCell
+                      key={heading}
+                      sx={{
+                        color: '#94a3b8',
+                        fontWeight: 700,
+                        borderColor: '#263449',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {heading}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+
+              <TableBody>
+                {filteredOrders.map((order) => (
+                  <OrderRow
+                    key={order._id}
+                    order={order}
+                    courierName={getCourierName(order.courier)}
+                    courierPhone={getCourierPhone(order.courier)}
+                    statusLabel={
+                      statuses.find(
+                        (item) => item.value === order.status
+                      )?.label || order.status
+                    }
+                    statusColor={getStatusColor(order.status)}
+                    paymentLabel={
+                      order.isPaid ? t('paid') : t('unpaid')
+                    }
+                    t={t}
+                    onEdit={openEditDialog}
+                    onDelete={openDeleteDialog}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Paper>
 
       <Dialog
         open={openDialog}
@@ -458,21 +479,17 @@ function Orders() {
         PaperProps={{
           sx: {
             backgroundColor: '#111827',
-            color: '#fff',
+            color: 'white',
             border: '1px solid #263449',
           },
         }}
       >
-
         <DialogTitle>
-          {editingOrder
-            ? t('editOrder')
-            : t('addOrder')}
+          {editingOrder ? t('editOrder') : t('addOrder')}
         </DialogTitle>
 
         <DialogContent>
-          <div className="flex flex-col gap-4 pt-3">
-
+          <Stack spacing={3} sx={{ pt: 2 }}>
             <TextField
               name="customerName"
               label={t('customerName')}
@@ -480,6 +497,8 @@ function Orders() {
               onChange={handleChange}
               fullWidth
               required
+              error={Boolean(formErrors.customerName)}
+              helperText={formErrors.customerName}
             />
 
             <TextField
@@ -489,6 +508,8 @@ function Orders() {
               onChange={handleChange}
               fullWidth
               required
+              error={Boolean(formErrors.address)}
+              helperText={formErrors.address}
             />
 
             <TextField
@@ -499,6 +520,8 @@ function Orders() {
               onChange={handleChange}
               fullWidth
               required
+              error={Boolean(formErrors.price)}
+              helperText={formErrors.price}
             />
 
             <FormControl fullWidth>
@@ -559,8 +582,7 @@ function Orders() {
               }
               label={t('paymentCompleted')}
             />
-
-          </div>
+          </Stack>
         </DialogContent>
 
         <DialogActions sx={{ p: 3 }}>
@@ -576,9 +598,47 @@ function Orders() {
             {saving ? t('loading') : t('save')}
           </Button>
         </DialogActions>
-
       </Dialog>
-    </div>
+
+      <Dialog
+        open={deleteDialog}
+        onClose={closeDeleteDialog}
+        PaperProps={{
+          sx: {
+            backgroundColor: '#111827',
+            color: 'white',
+            border: '1px solid #263449',
+          },
+        }}
+      >
+        <DialogTitle>{t('delete')}</DialogTitle>
+
+        <DialogContent>
+          <Typography>
+            {t('orderDeleteConfirm')}
+          </Typography>
+        </DialogContent>
+
+        <DialogActions sx={{ p: 2 }}>
+          <Button
+            onClick={closeDeleteDialog}
+            color="inherit"
+            disabled={deleting}
+          >
+            {t('cancel')}
+          </Button>
+
+          <Button
+            onClick={handleDelete}
+            color="error"
+            variant="contained"
+            disabled={deleting}
+          >
+            {deleting ? t('loading') : t('delete')}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   )
 }
 
